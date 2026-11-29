@@ -10,6 +10,7 @@ require('dotenv').config();
 const {
   Client, GatewayIntentBits, REST, Routes,
   SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
+  ContainerBuilder, SeparatorBuilder, SeparatorSpacingSize, MessageFlags,
 } = require('discord.js');
 const { solve_chain } = require('./main');
 const { extract_ticket, MIN_TICKET_LEN, start_version_watcher } = require('./auth_client');
@@ -113,15 +114,24 @@ client.on('interactionCreate', async (it) => {
         const tookTxt = `${(cached ? 0 : took).toFixed(2)}s`;
         const rem = Math.max(0, CACHE_TTL - (Date.now() - (ts || Date.now())));
         const remTxt = `${Math.floor(rem / 3600000)}h${Math.floor((rem % 3600000) / 60000)}m`;
-        const embed = new EmbedBuilder()
-          .setColor(0x22c55e)
-          .setTitle('<a:load:1576473623240384513> Bypass Success')
-          .setDescription('Your key has been retrieved. Copy it and input it into the application.\n\n' + `\`${key}\``)
-          .setFooter({ text: `Requested by ${it.user.username} \u2022 \u23F1 ${tookTxt} \u2022 \u23F0 ${remTxt}` });
-        const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setStyle(ButtonStyle.Primary).setLabel('\u{1F4CB} Result').setCustomId(`copy:${key}`),
-        );
-        return it.editReply({ embeds: [embed], components: [row] });
+
+        // Components V2: khung container viền xanh, nút nằm TRONG khung như ảnh mẫu
+        const sep = () => new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true);
+        const container = new ContainerBuilder()
+          .setAccentColor(0x22c55e)
+          .addTextDisplayComponents((t) => t.setContent(`## <a:load:1576473623240384513> Bypass Success`))
+          .addSeparatorComponents(sep)
+          .addTextDisplayComponents((t) => t.setContent('Your key has been retrieved. Copy it and input it into the application.'))
+          .addSeparatorComponents(sep)
+          .addTextDisplayComponents((t) => t.setContent(`\`${key}\``))
+          .addSeparatorComponents(sep)
+          .addActionRowComponents(new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setStyle(ButtonStyle.Primary).setLabel('\u{1F4CB} Result').setCustomId(`copy:${key}`),
+            new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('\u{1F310} Join Server Support').setURL('https://discord.gg/pnKppYf8BP'),
+          ))
+          .addSeparatorComponents(sep)
+          .addTextDisplayComponents((t) => t.setContent(`-# Requested by ${it.user.username} \u2022 \u23F1 ${tookTxt} \u2022 \u23F0 ${remTxt}`));
+        return it.editReply({ components: [container], flags: MessageFlags.IsComponentsV2 });
       }
       const failEmbed = new EmbedBuilder()
         .setColor(0xef4444)
