@@ -2,7 +2,7 @@
 'use strict';
 // Delta Key Bot — Discord bot dùng bộ giải Delta Cardkey (các file JS trong repo này)
 // Đặt token vào file .env (xem .env.example) rồi chạy: node index.js
-// Lệnh: /delta <url>  : giải link auth.platorelay -> trả key
+// Lệnh: /bypass url:<link>  : giải link auth.platorelay -> trả key
 //       /genkey [số lượng] [android|ios] : tự sinh link test
 
 require('dotenv').config();
@@ -17,6 +17,9 @@ const LG = require('./link_generator');
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID; // Application ID của bot
+
+// Chỉ 2 owner này được dùng /genkey
+const OWNER_IDS = new Set(['1188496254464970872', '1486380909736366120']);
 
 if (!TOKEN || !CLIENT_ID) {
   console.error('Thiếu DISCORD_TOKEN hoặc CLIENT_ID. Tạo file .env theo mẫu .env.example, hoặc:');
@@ -58,7 +61,7 @@ const SUCCESS_GIF = 'https://static.klipy.com/ii/c3a19a0b747a76e98651f2b9a3cca5f
 
 const commands = [
   new SlashCommandBuilder()
-    .setName('delta')
+    .setName('bypass')
     .setDescription('Giải link Delta (auth.platorelay) lấy key')
     .addStringOption((o) => o
       .setName('url')
@@ -98,7 +101,7 @@ client.on('interactionCreate', async (it) => {
   if (!it.isChatInputCommand()) return;
 
   try {
-    if (it.commandName === 'delta') {
+    if (it.commandName === 'bypass') {
       await it.deferReply();
       const raw = it.options.getString('url', true);
       const ticket = extract_ticket(raw);
@@ -127,6 +130,9 @@ client.on('interactionCreate', async (it) => {
       return it.editReply({ embeds: [failEmbed] });
     }
 
+    if (it.commandName === 'genkey' && !OWNER_IDS.has(it.user.id)) {
+      return it.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
+    }
     if (it.commandName === 'genkey') {
       await it.deferReply();
       const count = it.options.getInteger('so_luong') ?? 1;
