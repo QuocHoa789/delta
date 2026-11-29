@@ -1,12 +1,14 @@
 {
-  "name": "delta-bypass-js",
+  "name": "delta-discord-bot",
   "version": "1.0.0",
-  "description": "Delta Cardkey Solver - JavaScript port (Node.js 18+, zero dependency)",
-  "main": "server.js",
+  "description": "Discord bot giải key Delta (dùng bộ giải JS trong repo)",
+  "main": "index.js",
   "scripts": {
-    "start": "node server.js",
-    "solve": "node main.js",
-    "gen": "node link_generator.js"
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.5"
   },
   "engines": { "node": ">=18" }
 }

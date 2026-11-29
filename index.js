@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+'use strict';
+// Delta Key Bot — Discord bot dùng bộ giải Delta Cardkey (các file JS trong repo này)
+// Đặt token vào file .env (xem .env.example) rồi chạy: node index.js
+// Lệnh: /delta <url>  : giải link auth.platorelay -> trả key
+//       /genkey [số lượng] [android|ios] : tự sinh link test
+
+require('dotenv').config();
+
+const {
+  Client, GatewayIntentBits, REST, Routes,
+  SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
+} = require('discord.js');
+const { solve_chain } = require('./main');
+const { extract_ticket, MIN_TICKET_LEN, start_version_watcher } = require('./auth_client');
+const LG = require('./link_generator');
+
+const TOKEN = process.env.DISCORD_TOKEN;
+const CLIENT_ID = process.env.CLIENT_ID; // Application ID của bot
+
+if (!TOKEN || !CLIENT_ID) {
+  console.error('Thiếu DISCORD_TOKEN hoặc CLIENT_ID. Tạo file .env theo mẫu .env.example, hoặc:');
+  console.error('Chạy kiểu: DISCORD_TOKEN=xxx CLIENT_ID=yyy node index.js');
+  process.exit(1);
+}
+
+// Cache kết quả trong bộ nhớ: 1 link chỉ giải 1 lần trong phiên chạy
+const cache = new Map(); // ticket -> { key, ts }
+const CACHE_TTL = 24 * 3600 * 1000;
+// Chống giải trùng khi nhiều người hỏi cùng lúc: ticket đang chạy -> Promise chung
+const inflight = new Map();
+
+async function get_key(ticket) {
+  const hit = cache.get(ticket);
+  if (hit && Date.now() - hit.ts < CACHE_TTL) return { key: hit.key, cached: true, error: null, took: 0 };
+
+  if (inflight.has(ticket)) return inflight.get(ticket);
+
+  const p = (async () => {
+    const t0 = Date.now();
+    try {
+      const [key] = await solve_chain(ticket, false, 3);
+      const took = (Date.now() - t0) / 1000;
+      if (key) cache.set(ticket, { key, ts: Date.now() });
+      return { key, cached: false, error: key ? null : 'không lấy được key (link hết hạn hoặc không hợp lệ)', took };
+    } catch (e) {
+      return { key: null, cached: false, error: `lỗi khi giải: ${e.message || e}`, took: (Date.now() - t0) / 1000 };
+    } finally {
+      inflight.delete(ticket);
+    }
+  })();
+  inflight.set(ticket, p);
+  return p;
+}
+
+// GIF dấu tích khi bypass thành công
+const SUCCESS_GIF = 'https://static.klipy.com/ii/c3a19a0b747a76e98651f2b9a3cca5ff/c2/b5/mFlKsfnU.gif';
+
+const commands = [
+  new SlashCommandBuilder()
+    .setName('delta')
+    .setDescription('Giải link Delta (auth.platorelay) lấy key')
+    .addStringOption((o) => o
+      .setName('url')
+      .setDescription('Link auth.platorelay.com/a?d=... hoặc ticket thô')
+      .setRequired(true)),
+  new SlashCommandBuilder()
+    .setName('genkey')
+    .setDescription('Tạo link test qua Platoboost')
+    .addIntegerOption((o) => o
+      .setName('so_luong')
+      .setDescription('Số link cần tạo (1-10)')
+      .setMinValue(1).setMaxValue(10))
+    .addStringOption((o) => o
+      .setName('thiet_bi')
+      .setDescription('Loại thiết bị')
+      .addChoices(
+        { name: 'android', value: 'android' },
+        { name: 'ios', value: 'ios' },
+      )),
+].map((c) => c.toJSON());
+
+const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+
+client.once('ready', async () => {
+  console.log(`Đã đăng nhập: ${client.user.tag}`);
+  start_version_watcher(); // theo dõi version upstream như server.js
+  const rest = new REST().setToken(TOKEN);
+  try {
+    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
+    console.log('Đã đăng ký slash commands.');
+  } catch (e) {
+    console.error('Đăng ký commands lỗi:', e.message);
+  }
+});
+
+client.on('interactionCreate', async (it) => {
+  if (!it.isChatInputCommand()) return;
+
+  try {
+    if (it.commandName === 'delta') {
+      await it.deferReply();
+      const raw = it.options.getString('url', true);
+      const ticket = extract_ticket(raw);
+
+      if (ticket.length < MIN_TICKET_LEN) {
+        return it.editReply(`Link không hợp lệ (ticket quá ngắn, cần tối thiểu ${MIN_TICKET_LEN} ký tự).`);
+      }
+
+      const { key, cached, error, took } = await get_key(ticket);
+      if (key) {
+        const tookTxt = cached ? 'nhanh gọn (đã có trong cache)' : `took ${(Math.round(took * 10) / 10)}s to bypass`;
+        const embed = new EmbedBuilder()
+          .setColor(0x22c55e)
+          .setTitle('<a:load:1576473623240384513> Bypass Successful!')
+          .setDescription(`${tookTxt}\n\n\`${key}\``)
+          .setImage(SUCCESS_GIF);
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setStyle(ButtonStyle.Success).setLabel('Click to Copy Key').setCustomId(`copy:${key}`),
+        );
+        return it.editReply({ embeds: [embed], components: [row] });
+      }
+      const failEmbed = new EmbedBuilder()
+        .setColor(0xef4444)
+        .setTitle('Bypass Failed')
+        .setDescription(`\`${error}\``);
+      return it.editReply({ embeds: [failEmbed] });
+    }
+
+    if (it.commandName === 'genkey') {
+      await it.deferReply();
+      const count = it.options.getInteger('so_luong') ?? 1;
+      const device = it.options.getString('thiet_bi') ?? 'android';
+      const service = LG.SERVICES[device] ?? 6;
+      const urls = await LG.batch_links(count, service);
+      if (urls.length === 0) return it.editReply('Tạo link thất bại, thử lại sau.');
+      return it.editReply(`Đã tạo ${urls.length} link (${device}):\n${urls.join('\n')}`);
+    }
+  } catch (e) {
+    console.error(e);
+    const msg = { content: `Có lỗi xảy ra: ${e.message || e}` };
+    try {
+      if (it.deferred || it.replied) await it.editReply(msg);
+      else await it.reply(msg);
+    } catch (e2) { /* bỏ qua */ }
+  }
+});
+
+// Nút "Copy key" hiển thị key trong ephemeral để dễ copy
+client.on('interactionCreate', async (it) => {
+  if (!it.isButton()) return;
+  if (!it.customId.startsWith('copy:')) return;
+  const key = it.customId.slice(5);
+  return it.reply({ content: `\`${key}\``, ephemeral: true });
+});
+
+client.login(TOKEN);
+
+// Khi chạy trên Render như một Web Service, cần lắng nghe $PORT để Render không coi service là chết.
+// Token/client id lấy từ tab Environment trên dashboard Render, không cần file .env.
+if (process.env.PORT) {
+  const http = require('http');
+  http.createServer((_, res) => { res.writeHead(200); res.end('ok'); }).listen(process.env.PORT);
+  console.log('health server on port', process.env.PORT);
+}
