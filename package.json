@@ -1,0 +1,12 @@
+{
+  "name": "delta-bypass-js",
+  "version": "1.0.0",
+  "description": "Delta Cardkey Solver - JavaScript port (Node.js 18+, zero dependency)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "solve": "node main.js",
+    "gen": "node link_generator.js"
+  },
+  "engines": { "node": ">=18" }
+}
