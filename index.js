@@ -35,7 +35,7 @@ const inflight = new Map();
 
 async function get_key(ticket) {
   const hit = cache.get(ticket);
-  if (hit && Date.now() - hit.ts < CACHE_TTL) return { key: hit.key, cached: true, error: null, took: 0 };
+  if (hit && Date.now() - hit.ts < CACHE_TTL) return { key: hit.key, cached: true, error: null, took: 0, ts: hit.ts };
 
   if (inflight.has(ticket)) return inflight.get(ticket);
 
@@ -44,8 +44,9 @@ async function get_key(ticket) {
     try {
       const [key] = await solve_chain(ticket, false, 3);
       const took = (Date.now() - t0) / 1000;
-      if (key) cache.set(ticket, { key, ts: Date.now() });
-      return { key, cached: false, error: key ? null : 'không lấy được key (link hết hạn hoặc không hợp lệ)', took };
+      let ts = null;
+      if (key) { ts = Date.now(); cache.set(ticket, { key, ts }); }
+      return { key, cached: false, error: key ? null : 'không lấy được key (link hết hạn hoặc không hợp lệ)', took, ts };
     } catch (e) {
       return { key: null, cached: false, error: `lỗi khi giải: ${e.message || e}`, took: (Date.now() - t0) / 1000 };
     } finally {
@@ -55,9 +56,6 @@ async function get_key(ticket) {
   inflight.set(ticket, p);
   return p;
 }
-
-// GIF dấu tích khi bypass thành công
-const SUCCESS_GIF = 'https://static.klipy.com/ii/c3a19a0b747a76e98651f2b9a3cca5ff/c2/b5/mFlKsfnU.gif';
 
 const commands = [
   new SlashCommandBuilder()
@@ -110,16 +108,18 @@ client.on('interactionCreate', async (it) => {
         return it.editReply(`Link không hợp lệ (ticket quá ngắn, cần tối thiểu ${MIN_TICKET_LEN} ký tự).`);
       }
 
-      const { key, cached, error, took } = await get_key(ticket);
+      const { key, cached, error, took, ts } = await get_key(ticket);
       if (key) {
-        const tookTxt = cached ? 'nhanh gọn (đã có trong cache)' : `took ${(Math.round(took * 10) / 10)}s to bypass`;
+        const tookTxt = `${(cached ? 0 : took).toFixed(2)}s`;
+        const rem = Math.max(0, CACHE_TTL - (Date.now() - (ts || Date.now())));
+        const remTxt = `${Math.floor(rem / 3600000)}h${Math.floor((rem % 3600000) / 60000)}m`;
         const embed = new EmbedBuilder()
           .setColor(0x22c55e)
-          .setTitle('<a:load:1576473623240384513> Bypass Successful!')
-          .setDescription(`${tookTxt}\n\n\`${key}\``)
-          .setImage(SUCCESS_GIF);
+          .setTitle('<a:load:1576473623240384513> Bypass Success')
+          .setDescription('Your key has been retrieved. Copy it and input it into the application.\n\n' + `\`${key}\``)
+          .setFooter({ text: `Requested by ${it.user.username} \u2022 \u23F1 ${tookTxt} \u2022 \u23F0 ${remTxt}` });
         const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setStyle(ButtonStyle.Success).setLabel('Click to Copy Key').setCustomId(`copy:${key}`),
+          new ButtonBuilder().setStyle(ButtonStyle.Primary).setLabel('\u{1F4CB} Result').setCustomId(`copy:${key}`),
         );
         return it.editReply({ embeds: [embed], components: [row] });
       }
